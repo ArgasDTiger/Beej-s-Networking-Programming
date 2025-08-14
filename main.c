@@ -3,93 +3,87 @@
 #include <sys/types.h>
 #include <sys/socket.h>
 #include <netdb.h>
-#include <arpa/inet.h>
+#include <unistd.h>
 #include <netinet/in.h>
 
-int main(int argc, char *argv[]) {
-    struct addrinfo hints, *res;
-    int status;
-    char ipstr[INET6_ADDRSTRLEN];
+#define MYPORT "3490" // the port users will be connecting to
+#define BACKLOG 10 // how many pending connections will queue hold
 
-    printf("arg1: %s, arg2: %s", argv[1], argv[2]);
-    if (argc != 2) {
-        fprintf(stderr, "Usage: %s <hostname>\n", argv[0]);
+int main(int argc, char *argv[]) {
+    struct sockaddr_storage their_addr;
+    struct addrinfo hints, *res;
+    int sockfd, status;
+
+    memset(&hints, 0, sizeof hints);
+    hints.ai_family = AF_UNSPEC; // doesn't matter whether it is IPv4 or IPv6
+    hints.ai_socktype = SOCK_STREAM;
+    hints.ai_flags = AI_PASSIVE; // fills in my current IP address automagically
+
+    if ((status = getaddrinfo(NULL, MYPORT, &hints, &res)) != 0) {
+        fprintf(stderr, "getaddrinfo: %s\n", gai_strerror(status));
         return 1;
     }
 
-    memset(&hints, 0, sizeof hints);
-    hints.ai_family = AF_UNSPEC;
-    hints.ai_socktype = SOCK_STREAM;
-
-    if ((status = getaddrinfo(argv[1], NULL, &hints, &res)) != 0) {
-        fprintf(stderr, "getaddrinfo: %s\n", gai_strerror(status));
-        return 2;
+    if ((sockfd = socket(res->ai_family, res->ai_socktype, res->ai_protocol)) == -1) {
+        perror("socket");
+        freeaddrinfo(res);
+        return 1;
     }
 
-    printf("IP addresses for %s:\n\n", argv[1]);
-
-    for (const struct addrinfo *p = res; p != NULL; p = p->ai_next) {
-        void *addr;
-        char* ipver;
-
-        if (p->ai_family == AF_INET) {
-            struct sockaddr_in *ipv4 = (struct sockaddr_in *)p->ai_addr;
-            addr = &(ipv4->sin_addr);
-            ipver = "IPv4";
-        } else {
-            struct sockaddr_in6 *ipv6 = (struct sockaddr_in6 *)p->ai_addr;
-            addr = &(ipv6->sin6_addr);
-            ipver = "IPv6";
-        }
-        inet_ntop(p->ai_family, addr, ipstr, sizeof ipstr);
-        printf("  %s: %s\n", ipver, ipstr);
+    if (bind(sockfd, res->ai_addr, res->ai_addrlen) == -1) {
+        perror("bind");
+        freeaddrinfo(res);
+        return 1;
     }
 
 
+    if (listen(sockfd, BACKLOG) == -1) {
+        perror("listen");
+        return 1;
+    }
 
     freeaddrinfo(res);
 
-    return 0;
-}
 
-/*int main(int argc, char *argv[]) {
-    struct addrinfo hints, *res, *p;
+    socklen_t addr_size = sizeof their_addr;
+    const int new_fd = accept(sockfd, (struct sockaddr *)&their_addr, &addr_size);
 
-    if (argc != 2) {
-        fprintf(stderr, "Usage: %s <hostname>\n", argv[0]);
+    if (new_fd == -1) {
+        perror("accept");
         return 1;
     }
 
-    memset(&hints, 0, sizeof hints);
-    hints.ai_family = AF_UNSPEC;
-    hints.ai_socktype = SOCK_STREAM;
-
-    int status;
-    if ((status = getaddrinfo(argv[1], NULL, &hints, &res)) != 0) {
-        fprintf(stderr, "getaddrinfo: %s\n", gai_strerror(status));
-        return 2;
+    const char* msg = "Hello World!\n";
+    const size_t len = strlen(msg);
+    const size_t bytes_sent = send(new_fd, msg, len , 0);
+    if (bytes_sent == -1) {
+        perror("send");
+    } else {
+        printf("Bytes sent: %lu\n", bytes_sent);
     }
 
-    printf("Hostname: %s\n", argv[1]);
-    for (p = res; p != NULL; p = p->ai_next) {
-        void *addr;
-        char* ipver;
-        char ipstr[INET6_ADDRSTRLEN];
-
-        if (p->ai_family == AF_INET) {
-            struct sockaddr_in *ipv4 = (struct sockaddr_in *)p->ai_addr;
-            addr = &(ipv4->sin_addr);
-            ipver = "IPv4";
+    while (1) {
+        char buf[1024];
+        printf("Enter a message to send:\n" );
+        scanf("%s", buf);
+        if (strcmp(buf, "exit") == 0) {
+            break;
+        }
+        const size_t buf_length = strlen(buf);
+        const size_t bytes_sent1 = send(new_fd, buf, buf_length, 0);
+        if (bytes_sent1 == -1) {
+            perror("send");
         } else {
-            struct sockaddr_in6 *ipv6 = (struct sockaddr_in6 *)p->ai_addr;
-            addr = &(ipv6->sin6_addr);
-            ipver = "IPv6";
+            printf("Bytes sent: %lu\n", bytes_sent1);
         }
 
-        inet_ntop(p->ai_family, addr, ipstr, sizeof ipstr);
-
-        printf("  %s: %s\n", ipver, ipstr);
+        send(new_fd, "\n", 1, 0);
     }
 
+    getpeername(sockfd, (struct sockaddr *)&their_addr, &addr_size);
+
+
+    close(new_fd);
+    close(sockfd);
     return 0;
-}*/
+}
